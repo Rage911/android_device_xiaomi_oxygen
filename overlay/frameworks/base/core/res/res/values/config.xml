@@ -455,4 +455,6 @@
     
     <!-- Enable Zram writeback feature to allow unused pages in zram be written to flash. -->
     <bool name="config_zramWriteback">true</bool>
+    <!-- No significant motion sensor: let DeviceIdleController use the tilt detector (type 22) for deep Doze -->
+    <integer name="config_autoPowerModeAnyMotionSensor">22</integer>
 </resources>
