@@ -80,6 +80,10 @@ vendor.audio.volume.headset.gain.depcal=true
 bluetooth.device.default_name=Mi Max 2
 vendor.qcom.bluetooth.soc=smd
 
+# Charger: let hvdcp_opti step a QC3 adapter to the lowest voltage that
+# is not input-limited (without it QC3 stays at about 6 V)
+persist.vendor.hvdcp.allow_opti=1
+
 # Cne
 persist.vendor.cne.feature=1
 
