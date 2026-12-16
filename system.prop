@@ -60,6 +60,8 @@ ro.fastbootd.available=true
 
 # hwui properties
 debug.hwui.skia_atrace_enabled=false
+# Let HWUI report frame times to the power HAL (ADPF hint sessions)
+debug.hwui.use_hint_manager=true
 
 # Media
 av.debug.disable.pers.cache=1

@@ -139,11 +139,13 @@ void PowerSessionManager::addPowerSession(PowerHintSession *session) {
     for (auto t : session->getTidList()) {
         mTidSessionListMap[t].insert(session);
         if (mTidRefCountMap.find(t) == mTidRefCountMap.end()) {
+            // ResetUclampGrp only exists on Pixels. Track the tid even when the
+            // profile is missing, otherwise removePowerSession() skips it and
+            // leaves a dangling session pointer in mTidSessionListMap.
             if (!SetTaskProfiles(t, {"ResetUclampGrp"})) {
-                ALOGW("Failed to set ResetUclampGrp task profile for tid:%d", t);
-            } else {
-                mTidRefCountMap[t] = 1;
+                ALOGV("Failed to set ResetUclampGrp task profile for tid:%d", t);
             }
+            mTidRefCountMap[t] = 1;
             continue;
         }
         if (mTidRefCountMap[t] <= 0) {
@@ -158,15 +160,18 @@ void PowerSessionManager::addPowerSession(PowerHintSession *session) {
 void PowerSessionManager::removePowerSession(PowerHintSession *session) {
     std::lock_guard<std::mutex> guard(mLock);
     for (auto t : session->getTidList()) {
+        mTidSessionListMap[t].erase(session);
+        if (mTidSessionListMap[t].empty()) {
+            mTidSessionListMap.erase(t);
+        }
         if (mTidRefCountMap.find(t) == mTidRefCountMap.end()) {
             ALOGE("Unexpected Error! Failed to look up tid:%d in TidRefCountMap", t);
             continue;
         }
-        mTidSessionListMap[t].erase(session);
         mTidRefCountMap[t]--;
         if (mTidRefCountMap[t] <= 0) {
             if (!SetTaskProfiles(t, {"NoResetUclampGrp"})) {
-                ALOGW("Failed to set NoResetUclampGrp task profile for tid:%d", t);
+                ALOGV("Failed to set NoResetUclampGrp task profile for tid:%d", t);
             }
             mTidRefCountMap.erase(t);
         }

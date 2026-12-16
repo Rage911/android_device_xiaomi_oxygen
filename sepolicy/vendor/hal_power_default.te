@@ -32,3 +32,10 @@ allow hal_power_default sysfs_ts:file rw_file_perms;
 
 # To get/set powerhal state property
 set_prop(hal_power_default, vendor_power_prop)
+
+# ADPF: set uclamp.min on the threads of hint sessions
+typeattribute hal_power_default mlstrustedsubject;
+allow hal_power_default self:capability sys_nice;
+allow hal_power_default appdomain:process { getsched setsched };
+allow hal_power_default system_server:process setsched;
+allow hal_power_default surfaceflinger:process setsched;
