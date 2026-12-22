@@ -5774,3 +5774,11 @@ esac
 misc_link=$(ls -l /dev/block/bootdevice/by-name/misc)
 real_path=${misc_link##*>}
 setprop persist.vendor.mmi.misc_dev_path $real_path
+
+# Multigenerational LRU, off by default: "setprop persist.vendor.oxygen.mglru 1" and reboot.
+# It swaps too eagerly with swappiness 100; 20 and one generation of spread did best on 4 GB.
+if [ "$(getprop persist.vendor.oxygen.mglru)" = "1" ] && [ -f /sys/kernel/mm/lru_gen/enabled ]; then
+    echo 1 > /sys/kernel/mm/lru_gen/spread
+    echo 1 > /sys/kernel/mm/lru_gen/enabled
+    echo 20 > /proc/sys/vm/swappiness
+fi
