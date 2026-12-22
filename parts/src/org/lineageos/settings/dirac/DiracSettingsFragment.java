@@ -17,8 +17,6 @@
 package org.lineageos.settings.dirac;
 
 import android.os.Bundle;
-import android.os.Handler;
-import android.widget.CompoundButton;
 
 import androidx.preference.ListPreference;
 import androidx.preference.Preference;
@@ -31,7 +29,7 @@ import com.android.settingslib.widget.MainSwitchPreference;
 import org.lineageos.settings.R;
 
 public class DiracSettingsFragment extends PreferenceFragment implements
-        Preference.OnPreferenceChangeListener, CompoundButton.OnCheckedChangeListener {
+        Preference.OnPreferenceChangeListener {
 
     private static final String PREF_ENABLE = "dirac_enable";
     private static final String PREF_HEADSET = "dirac_headset_pref";
@@ -43,32 +41,48 @@ public class DiracSettingsFragment extends PreferenceFragment implements
     private ListPreference mPreset;
 
     private DiracUtils mDiracUtils;
-    private Handler mHandler = new Handler();
 
     @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
         addPreferencesFromResource(R.xml.dirac_settings);
 
-        mDiracUtils = new DiracUtils(getContext());
-
-        boolean enhancerEnabled = mDiracUtils.isDiracEnabled();
+        mDiracUtils = DiracUtils.getInstance(getContext());
 
         mSwitchBar = (MainSwitchPreference) findPreference(PREF_ENABLE);
-        mSwitchBar.addOnSwitchChangeListener(this);
-        mSwitchBar.setChecked(enhancerEnabled);
+        mSwitchBar.setOnPreferenceChangeListener(this);
 
         mHeadsetType = (ListPreference) findPreference(PREF_HEADSET);
         mHeadsetType.setOnPreferenceChangeListener(this);
-        mHeadsetType.setEnabled(enhancerEnabled);
 
         mPreset = (ListPreference) findPreference(PREF_PRESET);
         mPreset.setOnPreferenceChangeListener(this);
-        mPreset.setEnabled(enhancerEnabled);
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        mDiracUtils.setListener(this::refresh);
+        refresh();
+    }
+
+    @Override
+    public void onStop() {
+        mDiracUtils.setListener(null);
+        super.onStop();
+    }
+
+    private void refresh() {
+        final boolean enabled = mDiracUtils.isDiracEnabled();
+        mSwitchBar.setChecked(enabled);
+        mHeadsetType.setEnabled(enabled);
+        mPreset.setEnabled(enabled);
     }
 
     @Override
     public boolean onPreferenceChange(Preference preference, Object newValue) {
         switch (preference.getKey()) {
+            case PREF_ENABLE:
+                return mDiracUtils.setEnabled((Boolean) newValue);
             case PREF_HEADSET:
                 mDiracUtils.setHeadsetType(Integer.parseInt(newValue.toString()));
                 return true;
@@ -78,31 +92,5 @@ public class DiracSettingsFragment extends PreferenceFragment implements
             default:
                 return false;
         }
-    }
-
-    @Override
-    public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
-        mDiracUtils.setEnabled(isChecked);
-        if (isChecked) {
-            mSwitchBar.setEnabled(false);
-            mHandler.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        mSwitchBar.setEnabled(true);
-                        setEnabled(isChecked);
-                    } catch(Exception ignored) {
-                    }
-                }
-            }, 1020);
-        } else {
-            setEnabled(isChecked);
-        }
-    }
-
-    private void setEnabled(boolean enabled){
-        mSwitchBar.setChecked(enabled);
-        mHeadsetType.setEnabled(enabled);
-        mPreset.setEnabled(enabled);
     }
 }

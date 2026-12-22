@@ -42,7 +42,7 @@ public class BootCompletedReceiver extends BroadcastReceiver {
 	    }
             DozeUtils.startService(context);
         }
-        new DiracUtils(context).onBootCompleted();
+        DiracUtils.getInstance(context);
 
         FileUtils.setValue(TorchSettings.TORCH_1_BRIGHTNESS_PATH,
                 Settings.Secure.getInt(context.getContentResolver(),

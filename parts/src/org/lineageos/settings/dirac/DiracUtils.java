@@ -17,120 +17,139 @@
 package org.lineageos.settings.dirac;
 
 import android.content.Context;
-import android.content.Intent;
-import android.os.Handler;
-import android.os.UserHandle;
-import android.os.SystemClock;
-import android.view.KeyEvent;
-import android.media.session.MediaController;
-import android.media.session.MediaSessionManager;
-import android.media.session.PlaybackState;
-import java.lang.IllegalArgumentException;
-import java.util.List;
+import android.media.AudioManager;
+import android.media.audiofx.AudioEffect;
+import android.util.Log;
 
+import java.util.function.Function;
+
+/**
+ * The Dirac effect of this process, shared by the settings page, the tile and the boot receiver.
+ *
+ * There must be only one: every new effect takes the control over Dirac from the older ones, and
+ * their calls throw from then on. All methods are to be called on the main thread.
+ */
 public final class DiracUtils {
 
-    protected DiracSound mDiracSound;
-    private static DiracUtils mInstance;
-    private MediaSessionManager mMediaSessionManager;
-    private Handler mHandler = new Handler();
-    private Context mContext;
+    private static final String TAG = "DiracUtils";
 
-    public static DiracUtils getInstance() {
-        if (mInstance == null) {
-            throw new IllegalArgumentException("Trying to get instance without initializing!");
+    private static DiracUtils sInstance;
+
+    private DiracSound mDiracSound;
+    private boolean mAudioServerDown;
+    private Runnable mListener;
+
+    /** The first call creates the effect and turns it on if the switch is on. */
+    public static DiracUtils getInstance(Context context) {
+        if (sInstance == null) {
+            sInstance = new DiracUtils(context.getApplicationContext());
         }
-        return mInstance;
+        return sInstance;
     }
 
-    public DiracUtils(final Context context) {
-        mContext = context;
-        mMediaSessionManager = (MediaSessionManager) context.getSystemService(Context.MEDIA_SESSION_SERVICE);
-        mDiracSound = new DiracSound(0, 0);
-    }
-
-    public void onBootCompleted() {
-            mInstance = this;
-    }
-
-    protected void refreshPlaybackIfNecessary(){
-        if (mMediaSessionManager == null) {
-            mMediaSessionManager = (MediaSessionManager) mContext.getSystemService(Context.MEDIA_SESSION_SERVICE);
-        }
-        final List<MediaController> sessions
-                = mMediaSessionManager.getActiveSessionsForUser(
-                null, UserHandle.ALL);
-        for (MediaController aController : sessions) {
-            if (PlaybackState.STATE_PLAYING ==
-                    getMediaControllerPlaybackState(aController)) {
-                triggerPlayPause(aController);
-                break;
-            }
-        }
-    }
-
-    private void triggerPlayPause(MediaController controller) {
-        long when = SystemClock.uptimeMillis();
-        final KeyEvent evDownPause = new KeyEvent(when, when, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE, 0);
-        final KeyEvent evUpPause = KeyEvent.changeAction(evDownPause, KeyEvent.ACTION_UP);
-        final KeyEvent evDownPlay = new KeyEvent(when, when, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY, 0);
-        final KeyEvent evUpPlay = KeyEvent.changeAction(evDownPlay, KeyEvent.ACTION_UP);
-        mHandler.post(new Runnable() {
+    private DiracUtils(Context context) {
+        // The effect dies with audioserver: create it again when audioserver is back.
+        context.getSystemService(AudioManager.class).setAudioServerStateCallback(
+                context.getMainExecutor(), new AudioManager.AudioServerStateCallback() {
             @Override
-            public void run() {
-                controller.dispatchMediaButtonEvent(evDownPause);
+            public void onAudioServerDown() {
+                mAudioServerDown = true;
+                release();
+            }
+
+            @Override
+            public void onAudioServerUp() {
+                mAudioServerDown = false;
+                release();
+                isDiracEnabled();
+                notifyListener();
             }
         });
-        mHandler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                controller.dispatchMediaButtonEvent(evUpPause);
-            }
-        }, 20);
-        mHandler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                controller.dispatchMediaButtonEvent(evDownPlay);
-            }
-        }, 1000);
-        mHandler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                controller.dispatchMediaButtonEvent(evUpPlay);
-            }
-        }, 1020);
+        isDiracEnabled();
     }
 
-    private int getMediaControllerPlaybackState(MediaController controller) {
-        if (controller != null) {
-            final PlaybackState playbackState = controller.getPlaybackState();
-            if (playbackState != null) {
-                return playbackState.getState();
+    /** The open settings page: the tile can turn Dirac on and off under it. */
+    void setListener(Runnable listener) {
+        mListener = listener;
+    }
+
+    /** Returns false if nothing was changed. */
+    boolean setEnabled(boolean enable) {
+        final boolean done = call(effect -> {
+            setEffectEnabled(effect, enable);
+            effect.setMusic(enable ? 1 : 0);
+            return true;
+        }, false);
+        notifyListener();
+        return done;
+    }
+
+    boolean isDiracEnabled() {
+        return call(effect -> effect.getMusic() == 1, false);
+    }
+
+    void setLevel(String preset) {
+        final String[] level = preset.split("\\s*,\\s*");
+        call(effect -> {
+            for (int band = 0; band < level.length; band++) {
+                effect.setLevel(band, Float.valueOf(level[band]));
+            }
+            return null;
+        }, null);
+    }
+
+    void setHeadsetType(int type) {
+        call(effect -> {
+            effect.setHeadsetType(type);
+            return null;
+        }, null);
+    }
+
+    /** Calls the effect; if it is gone or cannot be controlled, creates it again and retries once. */
+    private <T> T call(Function<DiracSound, T> function, T fallback) {
+        // Creating an effect without audioserver blocks for seconds.
+        for (int attempt = 0; attempt < 2 && !mAudioServerDown; attempt++) {
+            try {
+                if (mDiracSound == null) {
+                    create();
+                }
+                return function.apply(mDiracSound);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Dirac effect failed, attempt " + attempt, e);
+                release();
             }
         }
-        return PlaybackState.STATE_NONE;
+        return fallback;
     }
-    protected void setEnabled(boolean enable) {
-        mDiracSound.setEnabled(enable);
-        mDiracSound.setMusic(enable ? 1 : 0);
-	if (enable) {
-            refreshPlaybackIfNecessary();
+
+    /**
+     * The library keeps the switch (the "music" parameter) in a property, but a new effect always
+     * starts disabled: without turning it on here the switch says "on" and nothing is processed.
+     */
+    private void create() {
+        mDiracSound = new DiracSound(0, 0);
+        if (mDiracSound.getMusic() == 1) {
+            setEffectEnabled(mDiracSound, true);
         }
     }
 
-    protected boolean isDiracEnabled() {
-        return mDiracSound.getMusic() == 1;
-    }
-
-    protected void setLevel(String preset) {
-        String[] level = preset.split("\\s*,\\s*");
-
-        for (int band = 0; band <= level.length - 1; band++) {
-            mDiracSound.setLevel(band, Float.valueOf(level[band]));
+    private void notifyListener() {
+        if (mListener != null) {
+            mListener.run();
         }
     }
 
-    protected void setHeadsetType(int paramInt) {
-         mDiracSound.setHeadsetType(paramInt);
+    private void release() {
+        if (mDiracSound != null) {
+            mDiracSound.release();
+            mDiracSound = null;
+        }
+    }
+
+    private static void setEffectEnabled(DiracSound effect, boolean enable) {
+        final int status = effect.setEnabled(enable);
+        if (status != AudioEffect.SUCCESS) {
+            throw new IllegalStateException("setEnabled(" + enable + ") returned " + status);
+        }
     }
 }
