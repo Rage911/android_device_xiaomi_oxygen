@@ -2,3 +2,6 @@ allow hal_audio_default sysfs:dir r_dir_perms;
 get_prop(hal_audio_default, vendor_dirac_prop)
 get_prop(hal_audio_default, vendor_dirac_hwversion_prop)
 set_prop(hal_audio_default, vendor_dirac_prop)
+
+# libacdbloader hands the calibration to the DSP through ION buffers
+allow hal_audio_default ion_device:chr_file r_file_perms;

@@ -7,7 +7,7 @@ af.fast_track_multiplier=2
 audio.offload.min.duration.secs=30
 persist.vendor.audio.fluence.speaker=true
 persist.vendor.audio.fluence.voicecall=true
-persist.vendor.audio.fluence.voicecomm=true
+persist.vendor.audio.fluence.voicecomm=false
 persist.vendor.audio.fluence.voicerec=false
 persist.vendor.audio.hw.binder.size_kbyte=1024
 persist.vendor.audio.speaker.prot.enable=false
@@ -150,3 +150,14 @@ persist.sys.wfd.virtual=0
 
 # Zygote
 zygote.critical_window.minute=10
+
+# Audio calibration (Tutu is the set the stock firmware uses on this phone).
+# The loader cannot find it itself: it looks for a directory named after hw_platform,
+# and board id 26 has no name in the kernel.
+persist.vendor.audio.calfile0=/vendor/etc/acdbdata/Tutu/Tutu_Bluetooth_cal.acdb
+persist.vendor.audio.calfile1=/vendor/etc/acdbdata/Tutu/Tutu_General_cal.acdb
+persist.vendor.audio.calfile2=/vendor/etc/acdbdata/Tutu/Tutu_Global_cal.acdb
+persist.vendor.audio.calfile3=/vendor/etc/acdbdata/Tutu/Tutu_Handset_cal.acdb
+persist.vendor.audio.calfile4=/vendor/etc/acdbdata/Tutu/Tutu_Hdmi_cal.acdb
+persist.vendor.audio.calfile5=/vendor/etc/acdbdata/Tutu/Tutu_Headset_cal.acdb
+persist.vendor.audio.calfile6=/vendor/etc/acdbdata/Tutu/Tutu_Speaker_cal.acdb
