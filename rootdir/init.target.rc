@@ -200,3 +200,11 @@ service vendor.sensors.qti /vendor/bin/sensors.qti
     user system
     group system
     disabled
+
+on property:sys.boot_completed=1
+    # The eMMC is slow: start writing early and in small portions, so that a big
+    # write does not hold up the small synchronous writes of apps.
+    write /proc/sys/vm/dirty_ratio 10
+    write /proc/sys/vm/dirty_background_ratio 3
+    write /proc/sys/vm/dirty_expire_centisecs 1500
+    write /proc/sys/vm/dirty_writeback_centisecs 300
