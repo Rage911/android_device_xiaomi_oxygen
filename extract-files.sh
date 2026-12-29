@@ -50,6 +50,22 @@ function blob_fixup() {
                 echo "Critical blob modification weren't applied on ${2}!"
                 exit 1
             fi
+            # Shift the frame length together with the line count
+            sed -i -e 's|\x54\x60\x00\xE0\x15\x46\xB0\x4A\xDC\xF8|\x54\x60\x23\xFA\x06\xF3\xB0\x4A\xDC\xF8|g' "${2}"
+            PATTERN_FOUND=$(hexdump -ve '1/1 "%.2x"' "${2}" | grep -E -o "546023fa06f3b04adcf8" | wc -l)
+            if [ $PATTERN_FOUND != "1" ]; then
+                echo "Critical blob modification weren't applied on ${2}!"
+                exit 1
+            fi
+            ;;
+        vendor/lib/libmmcamera2_sensor_modules.so)
+            # Treat 70 s without a start of frame as a freeze, not 5 s
+            sed -i -e 's|\x46\xF6\xD4\x52\x05\x23\x49\xF8\x02\x50\x46\xF2|\x46\xF6\xD4\x52\x46\x23\x49\xF8\x02\x50\x46\xF2|g' "${2}"
+            PATTERN_FOUND=$(hexdump -ve '1/1 "%.2x"' "${2}" | grep -E -o "46f6d452462349f8025046f2" | wc -l)
+            if [ $PATTERN_FOUND != "1" ]; then
+                echo "Critical blob modification weren't applied on ${2}!"
+                exit 1
+            fi
             ;;
     esac
 }
