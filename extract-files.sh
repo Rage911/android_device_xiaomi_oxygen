@@ -23,6 +23,15 @@ vendor/lib64/libgf_hal.so)
                 exit;
             fi
             ;;
+        vendor/lib/libmmcamera_oxygen_imx386_sunny.so)
+            # Write the exposure shift (register 0x3004) for every frame, not only for long ones
+            sed -i -e 's|\x4F\xF6\xF6\x74\xA2\x42\x21\xD3\x01\x27\x4F\xF6\xF4\x74\x00\x26|\x00\&\x4F\xF6\xF6\x74\x15\x46\xA2\x42\x09\xD3\x01\x27\x02\x3C|g' "${2}"
+            PATTERN_FOUND=$(hexdump -ve '1/1 "%.2x"' "${2}" | grep -E -o "00264ff6f6741546a24209d30127023c" | wc -l)
+            if [ $PATTERN_FOUND != "1" ]; then
+                echo "Critical blob modification weren't applied on ${2}!"
+                exit;
+            fi
+            ;;
     esac
 }
 
