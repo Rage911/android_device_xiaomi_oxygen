@@ -96,13 +96,12 @@ namespace qcamera {
 #define FLUSH_TIMEOUT 3
 
 // The sensor module cuts exposures at 65525 lines (0.73 s on the IMX386)
-// unless the request is a still capture, and mm-camera treats 5 s without a
-// start of frame as a freeze. Up to 4 s fits between the two, but the sensor
-// library truncates the frame length: between 3.4 and 4 s some values stretch
-// the frame beyond 5 s.
+// unless the request is a still capture. 32 s is what the backend claims
+// itself, but it needs two patched libraries, see extract-files.sh: the freeze
+// watchdog in libmmcamera2_sensor_modules.so (70 s instead of 5 s) and the
+// frame length in libmmcamera_oxygen_imx386_sunny.so.
 #define LONG_EXPOSURE_THRESHOLD_NS 400000000LL
-#define LONG_EXPOSURE_SAFE_NS     3400000000LL
-#define LONG_EXPOSURE_MAX_NS      4000000000LL
+#define LONG_EXPOSURE_MAX_NS      32000000000LL
 #define METADATA_MAP_SIZE(MAP) (sizeof(MAP)/sizeof(MAP[0]))
 
 #define CAM_QCOM_FEATURE_PP_SUPERSET_HAL3   ( CAM_QCOM_FEATURE_DENOISE2D |\
@@ -9536,10 +9535,8 @@ int QCamera3HardwareInterface::translateToHalMetadata
         int64_t sensorExpTime =
                 frame_settings.find(ANDROID_SENSOR_EXPOSURE_TIME).data.i64[0];
         if (supportsLongExposure(mCameraId)) {
-            if (sensorExpTime >= LONG_EXPOSURE_MAX_NS)
+            if (sensorExpTime > LONG_EXPOSURE_MAX_NS)
                 sensorExpTime = LONG_EXPOSURE_MAX_NS;
-            else if (sensorExpTime > LONG_EXPOSURE_SAFE_NS)
-                sensorExpTime = LONG_EXPOSURE_SAFE_NS;
         }
         LOGD("setting sensorExpTime %lld", sensorExpTime);
         if (ADD_SET_PARAM_ENTRY_TO_BATCH(hal_metadata, CAM_INTF_META_SENSOR_EXPOSURE_TIME,
