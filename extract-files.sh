@@ -6,35 +6,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 
-function blob_fixup() {
-    case "${1}" in
-vendor/lib64/libgf_hal.so)
-            # Always assume screen is interactive
-            sed -i -e 's|\xE6\xDB\xFF\x97\x60\x02\x00\xB9|\x20\x00\x80\xD2\x20\x00\x80\xD2|g' "${2}"
-            PATTERN_FOUND=$(hexdump -ve '1/1 "%.2x"' "${2}" | grep -E -o "200080d2200080d2" | wc -l)
-            if [ $PATTERN_FOUND != "1" ]; then
-                echo "Critical blob modification weren't applied on ${2}!"
-                exit;
-            fi
-            sed -i -e 's|\x91\xD2\xFF\x97\x3C\xD3\xFF\x97|\x91\xD2\xFF\x97\x20\x00\x80\x52|g' "${2}"
-            PATTERN_FOUND=$(hexdump -ve '1/1 "%.2x"' "${2}" | grep -E -o "91d2ff9720008052" | wc -l)
-            if [ $PATTERN_FOUND != "1" ]; then
-                echo "Critical blob modification weren't applied on ${2}!"
-                exit;
-            fi
-            ;;
-        vendor/lib/libmmcamera_oxygen_imx386_sunny.so)
-            # Write the exposure shift (register 0x3004) for every frame, not only for long ones
-            sed -i -e 's|\x4F\xF6\xF6\x74\xA2\x42\x21\xD3\x01\x27\x4F\xF6\xF4\x74\x00\x26|\x00\&\x4F\xF6\xF6\x74\x15\x46\xA2\x42\x09\xD3\x01\x27\x02\x3C|g' "${2}"
-            PATTERN_FOUND=$(hexdump -ve '1/1 "%.2x"' "${2}" | grep -E -o "00264ff6f6741546a24209d30127023c" | wc -l)
-            if [ $PATTERN_FOUND != "1" ]; then
-                echo "Critical blob modification weren't applied on ${2}!"
-                exit;
-            fi
-            ;;
-    esac
-}
-
 set -e
 
 DEVICE=oxygen
@@ -52,6 +23,36 @@ if [ ! -f "$HELPER" ]; then
     exit 1
 fi
 source "${HELPER}"
+
+# The helper has an empty blob_fixup(), so ours has to come after it
+function blob_fixup() {
+    case "${1}" in
+        vendor/lib64/libgf_hal.so)
+            # Always assume screen is interactive
+            sed -i -e 's|\xE6\xDB\xFF\x97\x60\x02\x00\xB9|\x20\x00\x80\xD2\x20\x00\x80\xD2|g' "${2}"
+            PATTERN_FOUND=$(hexdump -ve '1/1 "%.2x"' "${2}" | grep -E -o "200080d2200080d2" | wc -l)
+            if [ $PATTERN_FOUND != "1" ]; then
+                echo "Critical blob modification weren't applied on ${2}!"
+                exit 1
+            fi
+            sed -i -e 's|\x91\xD2\xFF\x97\x3C\xD3\xFF\x97|\x91\xD2\xFF\x97\x20\x00\x80\x52|g' "${2}"
+            PATTERN_FOUND=$(hexdump -ve '1/1 "%.2x"' "${2}" | grep -E -o "91d2ff9720008052" | wc -l)
+            if [ $PATTERN_FOUND != "1" ]; then
+                echo "Critical blob modification weren't applied on ${2}!"
+                exit 1
+            fi
+            ;;
+        vendor/lib/libmmcamera_oxygen_imx386_sunny.so)
+            # Write the exposure shift (register 0x3004) for every frame, not only for long ones
+            sed -i -e 's|\x4F\xF6\xF6\x74\xA2\x42\x21\xD3\x01\x27\x4F\xF6\xF4\x74\x00\x26|\x00\&\x4F\xF6\xF6\x74\x15\x46\xA2\x42\x09\xD3\x01\x27\x02\x3C|g' "${2}"
+            PATTERN_FOUND=$(hexdump -ve '1/1 "%.2x"' "${2}" | grep -E -o "00264ff6f6741546a24209d30127023c" | wc -l)
+            if [ $PATTERN_FOUND != "1" ]; then
+                echo "Critical blob modification weren't applied on ${2}!"
+                exit 1
+            fi
+            ;;
+    esac
+}
 
 # Default to sanitizing the vendor folder before extraction
 CLEAN_VENDOR=true
@@ -128,7 +129,7 @@ sed -i "s|libgui.so|libwui.so|g" "${DEVICE_BLOB_ROOT}"/vendor/lib/libmmcamera_pp
 "${PATCHELF}" --replace-needed "libstdc++.so" "libstdc++_vendor.so" "${DEVICE_BLOB_ROOT}"/vendor/lib/libubifocus.so
 
 # FPC
-${PATCHELF}" --add-needed "libshims_binder.so" "${DEVICE_BLOB_ROOT}"/vendor/lib64/lib_fpc_tac_shared.so
+"${PATCHELF}" --add-needed "libshims_binder.so" "${DEVICE_BLOB_ROOT}"/vendor/lib64/lib_fpc_tac_shared.so
 
 # Goodix
 "${PATCHELF}" --remove-needed "libprotobuf-cpp-lite.so" "${DEVICE_BLOB_ROOT}"/vendor/lib64/libvendor.goodix.hardware.fingerprint@1.0.so
