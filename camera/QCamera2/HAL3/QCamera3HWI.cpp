@@ -381,6 +381,7 @@ QCamera3HardwareInterface::QCamera3HardwareInterface(uint32_t cameraId,
       mMinInFlightRequests(MIN_INFLIGHT_REQUESTS),
       mMaxInFlightRequests(MAX_INFLIGHT_REQUESTS),
       mLongExposureWaitUntil(0),
+      mLiveExposureNs(0),
       mLdafCalibExist(false),
       mPowerHintEnabled(false),
       mLastCustIntentFrmNum(-1),
@@ -1498,6 +1499,7 @@ int QCamera3HardwareInterface::configureStreamsPerfLocked(
     /* Check whether we have video stream */
     m_bIs4KVideo = false;
     mLongExposureWaitUntil = 0;
+    mLiveExposureNs = 0;
     m_bIsVideo = false;
     m_bEisSupportedSize = false;
     m_bTnrEnabled = false;
@@ -4375,6 +4377,28 @@ no_error:
     LOGD("mPendingLiveRequest = %d", mPendingLiveRequest);
 
     mState = STARTED;
+    if (!pInputBuffer && supportsLongExposure(mCameraId)) {
+        // The sensor repeats a long exposure until the next request takes
+        // effect, so the request behind it has to wait as well. No settings
+        // means the same as in the previous request.
+        int64_t exposure = mLiveExposureNs;
+        if (request->settings != NULL) {
+            camera_metadata_ro_entry_t entry;
+            exposure = 0;
+            if (find_camera_metadata_ro_entry(request->settings,
+                    ANDROID_SENSOR_EXPOSURE_TIME, &entry) == 0 && entry.count)
+                exposure = entry.data.i64[0];
+            if (exposure > LONG_EXPOSURE_MAX_NS)
+                exposure = LONG_EXPOSURE_MAX_NS;
+        }
+        int64_t longest = exposure > mLiveExposureNs ? exposure : mLiveExposureNs;
+        if (longest > LONG_EXPOSURE_THRESHOLD_NS) {
+            nsecs_t until = systemTime(CLOCK_MONOTONIC) + s2ns(5) + 8 * longest;
+            if (until > mLongExposureWaitUntil)
+                mLongExposureWaitUntil = until;
+        }
+        mLiveExposureNs = exposure;
+    }
     // Added a timed condition wait
     struct timespec ts;
     uint8_t isValidTimeout = 1;
@@ -9516,9 +9540,6 @@ int QCamera3HardwareInterface::translateToHalMetadata
                 sensorExpTime = LONG_EXPOSURE_MAX_NS;
             else if (sensorExpTime > LONG_EXPOSURE_SAFE_NS)
                 sensorExpTime = LONG_EXPOSURE_SAFE_NS;
-            if (sensorExpTime > LONG_EXPOSURE_THRESHOLD_NS)
-                mLongExposureWaitUntil = systemTime(CLOCK_MONOTONIC) + s2ns(5) +
-                        4 * sensorExpTime;
         }
         LOGD("setting sensorExpTime %lld", sensorExpTime);
         if (ADD_SET_PARAM_ENTRY_TO_BATCH(hal_metadata, CAM_INTF_META_SENSOR_EXPOSURE_TIME,

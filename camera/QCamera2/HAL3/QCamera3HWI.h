@@ -484,6 +484,7 @@ private:
     uint32_t mMinInFlightRequests;
     uint32_t mMaxInFlightRequests;
     nsecs_t mLongExposureWaitUntil;
+    int64_t mLiveExposureNs;
 
     /* sensor output size with current stream configuration */
     QCamera3CropRegionMapper mCropRegionMapper;
