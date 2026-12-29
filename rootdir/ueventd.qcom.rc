@@ -506,3 +506,4 @@ subsystem mem_buf_vm
 
 # Charger
 /sys/class/power_supply/battery  			charging_enabled		0660	system  system
+/sys/class/power_supply/battery  			battery_charging_enabled	0660	system  system
