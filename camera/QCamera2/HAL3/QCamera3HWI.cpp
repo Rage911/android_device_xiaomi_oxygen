@@ -3707,6 +3707,12 @@ int QCamera3HardwareInterface::processCaptureRequest(
                 LOGE("setHalFpsRange failed");
             }
         }
+        // The daemon takes one request per frame start. With a preview next to
+        // the 4K stream three requests are too few: a late one costs a frame.
+        if (m_bIs4KVideo && !mBatchSize &&
+                mMinInFlightRequests < MIN_INFLIGHT_60FPS_REQUESTS) {
+            mMinInFlightRequests = MIN_INFLIGHT_60FPS_REQUESTS;
+        }
         if (meta.exists(ANDROID_CONTROL_MODE)) {
             uint8_t metaMode = meta.find(ANDROID_CONTROL_MODE).data.u8[0];
             rc = extractSceneMode(meta, metaMode, mParameters);
