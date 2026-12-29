@@ -94,6 +94,15 @@ namespace qcamera {
 // Set a threshold for detection of missing buffers //seconds
 #define MISSING_REQUEST_BUF_TIMEOUT 3
 #define FLUSH_TIMEOUT 3
+
+// The sensor module cuts exposures at 65525 lines (0.73 s on the IMX386)
+// unless the request is a still capture, and mm-camera treats 5 s without a
+// start of frame as a freeze. Up to 4 s fits between the two, but the sensor
+// library truncates the frame length: between 3.4 and 4 s some values stretch
+// the frame beyond 5 s.
+#define LONG_EXPOSURE_THRESHOLD_NS 400000000LL
+#define LONG_EXPOSURE_SAFE_NS     3400000000LL
+#define LONG_EXPOSURE_MAX_NS      4000000000LL
 #define METADATA_MAP_SIZE(MAP) (sizeof(MAP)/sizeof(MAP[0]))
 
 #define CAM_QCOM_FEATURE_PP_SUPERSET_HAL3   ( CAM_QCOM_FEATURE_DENOISE2D |\
@@ -371,6 +380,7 @@ QCamera3HardwareInterface::QCamera3HardwareInterface(uint32_t cameraId,
       mNeedSensorRestart(false),
       mMinInFlightRequests(MIN_INFLIGHT_REQUESTS),
       mMaxInFlightRequests(MAX_INFLIGHT_REQUESTS),
+      mLongExposureWaitUntil(0),
       mLdafCalibExist(false),
       mPowerHintEnabled(false),
       mLastCustIntentFrmNum(-1),
@@ -660,6 +670,8 @@ void QCamera3HardwareInterface::camEvtHandle(uint32_t /*camera_handle*/,
             case CAM_EVENT_TYPE_DAEMON_DIED:
                 pthread_mutex_lock(&obj->mMutex);
                 obj->mState = ERROR;
+                // Don't let a request wait for the rest of a long exposure
+                obj->unblockRequestIfNecessary();
                 pthread_mutex_unlock(&obj->mMutex);
                 LOGE("Fatal, camera daemon died");
                 break;
@@ -1485,6 +1497,7 @@ int QCamera3HardwareInterface::configureStreamsPerfLocked(
 
     /* Check whether we have video stream */
     m_bIs4KVideo = false;
+    mLongExposureWaitUntil = 0;
     m_bIsVideo = false;
     m_bEisSupportedSize = false;
     m_bTnrEnabled = false;
@@ -2596,6 +2609,25 @@ void QCamera3HardwareInterface::deriveMinFrameDuration()
             break;
         }
     }
+}
+
+/*===========================================================================
+ * FUNCTION   : supportsLongExposure
+ *
+ * DESCRIPTION: whether the sensor library can go beyond its line count limit.
+ *              Only the IMX386 one has the exposure shift; the OV12A and the
+ *              front S5K5E8 libraries would wrap a 16 bit register.
+ *
+ * PARAMETERS :
+ *   @cameraId  : camera Id
+ *
+ * RETURN     : true for the IMX386
+ *==========================================================================*/
+bool QCamera3HardwareInterface::supportsLongExposure(uint32_t cameraId)
+{
+    return gCamCapability[cameraId]->position == CAM_POSITION_BACK &&
+            gCamCapability[cameraId]->pixel_array_size.width == 4056 &&
+            gCamCapability[cameraId]->pixel_array_size.height == 3048;
 }
 
 /*===========================================================================
@@ -4352,8 +4384,10 @@ no_error:
       LOGE("Error reading the real time clock!!");
     }
     else {
-      // Make timeout as 5 sec for request to be honored
-      ts.tv_sec += 5;
+      // Make timeout as 5 sec for request to be honored, longer while
+      // long exposures are in flight
+      nsecs_t extra = mLongExposureWaitUntil - (s2ns(ts.tv_sec) + ts.tv_nsec) - s2ns(5);
+      ts.tv_sec += 5 + (extra > 0 ? ns2s(extra) + 1 : 0);
     }
     //Block on conditional variable
     while ((mPendingLiveRequest >= mMinInFlightRequests) && !pInputBuffer &&
@@ -6808,11 +6842,19 @@ int QCamera3HardwareInterface::initStaticMetadata(uint32_t cameraId)
     staticInfo.update(ANDROID_SENSOR_INFO_PHYSICAL_SIZE,
             gCamCapability[cameraId]->sensor_physical_size, SENSOR_PHYSICAL_SIZE_CNT);
 
+    // The backend claims 32 s for every sensor, see LONG_EXPOSURE_MAX_NS
+    int64_t exposure_time_range[EXPOSURE_TIME_RANGE_CNT];
+    memcpy(exposure_time_range, gCamCapability[cameraId]->exposure_time_range,
+            sizeof(exposure_time_range));
+    int64_t max_frame_duration = supportsLongExposure(cameraId) ?
+            LONG_EXPOSURE_MAX_NS : gCamCapability[cameraId]->max_frame_duration;
+    if (exposure_time_range[1] > max_frame_duration)
+        exposure_time_range[1] = max_frame_duration;
     staticInfo.update(ANDROID_SENSOR_INFO_EXPOSURE_TIME_RANGE,
-            gCamCapability[cameraId]->exposure_time_range, EXPOSURE_TIME_RANGE_CNT);
+            exposure_time_range, EXPOSURE_TIME_RANGE_CNT);
 
     staticInfo.update(ANDROID_SENSOR_INFO_MAX_FRAME_DURATION,
-            &gCamCapability[cameraId]->max_frame_duration, 1);
+            &max_frame_duration, 1);
 
     camera_metadata_rational baseGainFactor = {
             gCamCapability[cameraId]->base_gain_factor.numerator,
@@ -9469,6 +9511,15 @@ int QCamera3HardwareInterface::translateToHalMetadata
     if (frame_settings.exists(ANDROID_SENSOR_EXPOSURE_TIME)) {
         int64_t sensorExpTime =
                 frame_settings.find(ANDROID_SENSOR_EXPOSURE_TIME).data.i64[0];
+        if (supportsLongExposure(mCameraId)) {
+            if (sensorExpTime >= LONG_EXPOSURE_MAX_NS)
+                sensorExpTime = LONG_EXPOSURE_MAX_NS;
+            else if (sensorExpTime > LONG_EXPOSURE_SAFE_NS)
+                sensorExpTime = LONG_EXPOSURE_SAFE_NS;
+            if (sensorExpTime > LONG_EXPOSURE_THRESHOLD_NS)
+                mLongExposureWaitUntil = systemTime(CLOCK_MONOTONIC) + s2ns(5) +
+                        4 * sensorExpTime;
+        }
         LOGD("setting sensorExpTime %lld", sensorExpTime);
         if (ADD_SET_PARAM_ENTRY_TO_BATCH(hal_metadata, CAM_INTF_META_SENSOR_EXPOSURE_TIME,
                 sensorExpTime)) {
@@ -9632,6 +9683,17 @@ int QCamera3HardwareInterface::translateToHalMetadata
 
     if (frame_settings.exists(ANDROID_CONTROL_CAPTURE_INTENT)) {
         uint8_t captureIntent = frame_settings.find(ANDROID_CONTROL_CAPTURE_INTENT).data.u8[0];
+        // Google Camera marks its night frames as CUSTOM. Only the backend sees
+        // the substitution, the capture result keeps the intent of the app.
+        if (supportsLongExposure(mCameraId) &&
+                frame_settings.exists(ANDROID_CONTROL_AE_MODE) &&
+                frame_settings.find(ANDROID_CONTROL_AE_MODE).data.u8[0] ==
+                        ANDROID_CONTROL_AE_MODE_OFF &&
+                frame_settings.exists(ANDROID_SENSOR_EXPOSURE_TIME) &&
+                frame_settings.find(ANDROID_SENSOR_EXPOSURE_TIME).data.i64[0] >
+                        LONG_EXPOSURE_THRESHOLD_NS) {
+            captureIntent = ANDROID_CONTROL_CAPTURE_INTENT_STILL_CAPTURE;
+        }
         if (ADD_SET_PARAM_ENTRY_TO_BATCH(hal_metadata, CAM_INTF_META_CAPTURE_INTENT,
                 captureIntent)) {
             rc = BAD_VALUE;

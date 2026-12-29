@@ -289,6 +289,7 @@ private:
     void handleBuffersDuringFlushLock(camera3_stream_buffer_t *buffer);
     int32_t handlePendingReprocResults(uint32_t frame_number);
     int64_t getMinFrameDuration(const camera3_capture_request_t *request);
+    static bool supportsLongExposure(uint32_t cameraId);
     void handleMetadataWithLock(mm_camera_super_buf_t *metadata_buf,
             bool free_and_bufdone_meta_buf,
             bool firstMetadataInBatch);
@@ -482,6 +483,7 @@ private:
     bool mNeedSensorRestart;
     uint32_t mMinInFlightRequests;
     uint32_t mMaxInFlightRequests;
+    nsecs_t mLongExposureWaitUntil;
 
     /* sensor output size with current stream configuration */
     QCamera3CropRegionMapper mCropRegionMapper;
