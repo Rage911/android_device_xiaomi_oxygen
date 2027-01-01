@@ -144,6 +144,9 @@ persist.vendor.usb.config.extra=none
 # Wifi
 wifi.interface=wlan0
 
+# lmkd: judge swap by what is really free in zram
+ro.lmk.swap_compression_ratio=0
+
 # ZRAM writeback
 ro.zram.mark_idle_delay_mins=60
 ro.zram.first_wb_delay_mins=180
